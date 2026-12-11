@@ -86,7 +86,7 @@ public class NewsController {
         NewsUpdateRequest request = mapper.readValue(data, NewsUpdateRequest.class);
 
         // Cocokkan file dengan imageId
-        if (images != null && images.length > 0) {
+        if (images != null && images.length > 0 && request.getImages() != null) {
             List<ImageUpdateRequest> imageRequests = new ArrayList<>();
             int fileIndex = 0;
             for (ImageUpdateRequest imgDto : request.getImages()) {
@@ -113,12 +113,10 @@ public class NewsController {
         return ResponseEntity.ok(newsService.deleteNews(request));
     }
 
+    @PreAuthorize("hasAuthority('superadmin')")
     @PostMapping("/image/delete")
-    public ApiResponse<String> deleteNewsImage(
-            @RequestBody NewsImageDeleteRequest request,
-            Authentication authentication
-    ) {
-        return newsService.deleteNewsImage(request, authentication);
+    public ApiResponse<String> deleteNewsImage(@RequestBody NewsImageDeleteRequest request) {
+        return newsService.deleteNewsImage(request);
     }
 
 }

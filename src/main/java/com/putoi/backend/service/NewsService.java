@@ -111,38 +111,10 @@ public class NewsService {
         news.setUser(user);
         newsRepository.save(news);
 
-        if (images != null && images.length > 0) {
+        if (images != null) {
             for (MultipartFile image : images) {
-                if (!image.isEmpty()) {
-
-                    File dir = new File(newsImageUploadDir);
-                    if (!dir.exists()) {
-                        dir.mkdirs();
-                    }
-
-                    String originalFilename = image.getOriginalFilename();
-                    String extension = "";
-
-                    if (originalFilename != null && originalFilename.contains(".")) {
-                        extension = originalFilename.substring(originalFilename.lastIndexOf("."));
-                    }
-
-                    String fileName = UUID.randomUUID() + "_" + originalFilename;
-                    Path filePath = Paths.get(newsImageUploadDir, fileName);
-
-                    try {
-                        Files.write(filePath, image.getBytes());
-                    } catch (java.io.IOException e) {
-                        throw new RuntimeException("Failed to upload image", e);
-                    }
-
-                    NewsImage newsImage = NewsImage.builder()
-                            .imageName(fileName)
-                            .imagePath(newsImagePublicPath + fileName)
-                            .news(news)
-                            .build();
-
-                    newsImageRepository.save(newsImage);
+                if (image != null && !image.isEmpty()) {
+                    newsImageRepository.save(saveNewsImage(image, news));
                 }
             }
         }
@@ -157,6 +129,7 @@ public class NewsService {
                 .build();
     }
 
+    @Transactional
     public ApiResponse<List<NewsPaginationResponse>> getNewsPagination(NewsPaginationRequest request) {
 
         int limit;
@@ -211,6 +184,7 @@ public class NewsService {
                 .title(u.getTitle())
                 .description(u.getDescription())
                 .author(u.getAuthor())
+                .thumbnail(u.getImages() == null || u.getImages().isEmpty() ? null : u.getImages().get(0).getImagePath())
                 .createdAt(u.getCreatedAt())
                 .updateAt(u.getUpdateAt())
                 .build())
@@ -304,20 +278,11 @@ public class NewsService {
                     keepIds.add(imgId);
 
                     if (file != null && !file.isEmpty()) {
-                        try {
-                            Path oldPath = Paths.get(newsImageUploadDir, oldImage.getImageName());
-                            Files.deleteIfExists(oldPath);
-
-                            String newFileName = UUID.randomUUID() + "_" + file.getOriginalFilename();
-                            Path path = Paths.get(newsImageUploadDir, newFileName);
-                            Files.write(path, file.getBytes());
-
-                            oldImage.setImageName(newFileName);
-                            oldImage.setImagePath(newsImagePublicPath + newFileName);
-                            newsImageRepository.save(oldImage);
-                        } catch (IOException e) {
-                            throw new RuntimeException("Failed to replace file: " + oldImage.getImageName(), e);
-                        }
+                        String newFileName = storeImageFile(file);
+                        deleteImageFile(oldImage.getImageName());
+                        oldImage.setImageName(newFileName);
+                        oldImage.setImagePath(newsImagePublicPath + newFileName);
+                        newsImageRepository.save(oldImage);
                     }
                     // jika file null -> biarkan oldImage apa adanya
                 } else {
@@ -346,26 +311,44 @@ public class NewsService {
 
 // Simpan file baru
     private NewsImage saveNewsImage(MultipartFile file, News news) {
+        String fileName = storeImageFile(file);
+        return NewsImage.builder()
+                .imageName(fileName)
+                .imagePath(newsImagePublicPath + fileName)
+                .news(news)
+                .build();
+    }
+
+    private static final Set<String> ALLOWED_IMAGE_TYPES = Set.of(
+            "image/jpeg", "image/png", "image/webp", "image/gif");
+
+    // Nama file dibuat dari UUID + ekstensi aman agar nama asli (bisa berisi "../") tidak dipakai di path
+    private String storeImageFile(MultipartFile file) {
+        String type = file.getContentType();
+        if (type == null || !ALLOWED_IMAGE_TYPES.contains(type.toLowerCase())) {
+            throw new BadRequestException("Format gambar harus JPG, PNG, WEBP, atau GIF");
+        }
+        String ext = switch (type.toLowerCase()) {
+            case "image/png" -> ".png";
+            case "image/webp" -> ".webp";
+            case "image/gif" -> ".gif";
+            default -> ".jpg";
+        };
         try {
-            File dir = new File(newsImageUploadDir);
-            if (!dir.exists()) {
-                dir.mkdirs();
-            }
-
-            String originalFilename = file.getOriginalFilename();
-            String fileName = UUID.randomUUID() + "_" + originalFilename;
-            Path path = Paths.get(newsImageUploadDir, fileName);
-
-            Files.write(path, file.getBytes());
-
-            return NewsImage.builder()
-                    .imageName(fileName)
-                    .imagePath(newsImagePublicPath + fileName)
-                    .news(news)
-                    .build();
-
+            Files.createDirectories(Paths.get(newsImageUploadDir));
+            String fileName = UUID.randomUUID() + ext;
+            Files.write(Paths.get(newsImageUploadDir, fileName), file.getBytes());
+            return fileName;
         } catch (IOException e) {
             throw new RuntimeException("Failed to upload image", e);
+        }
+    }
+
+    private void deleteImageFile(String fileName) {
+        try {
+            Files.deleteIfExists(Paths.get(newsImageUploadDir, fileName));
+        } catch (IOException e) {
+            System.err.println("Failed to delete file: " + fileName);
         }
     }
 
@@ -380,14 +363,7 @@ public class NewsService {
                 .orElseThrow(() -> new DataNotFoundException("Data Not Found"));
 
         if (news.getImages() != null) {
-            for (NewsImage img : news.getImages()) {
-                try {
-                    Path path = Paths.get(newsImageUploadDir, img.getImageName());
-                    Files.deleteIfExists(path);
-                } catch (IOException e) {
-                    System.err.println("Failed to delete file: " + img.getImageName());
-                }
-            }
+            news.getImages().forEach(img -> deleteImageFile(img.getImageName()));
         }
 
         newsRepository.delete(news);
@@ -400,32 +376,17 @@ public class NewsService {
     }
 
     @Transactional
-    public ApiResponse<String> deleteNewsImage(
-            NewsImageDeleteRequest request,
-            Authentication authentication
-    ) {
+    public ApiResponse<String> deleteNewsImage(NewsImageDeleteRequest request) {
         if (request.getImageId() == null) {
             throw new BadRequestException("ImageId is required");
         }
-
-        User user = userRepository.findByEmail(authentication.getName())
-                .orElseThrow(() -> new DataNotFoundException("User not found"));
 
         NewsImage image = newsImageRepository.findById(request.getImageId())
                 .orElseThrow(() -> new DataNotFoundException("Image not found"));
 
         News news = image.getNews();
 
-        if (!news.getUser().getId().equals(user.getId())) {
-            throw new BadRequestException("Unauthorized delete image");
-        }
-
-        try {
-            Path path = Paths.get(newsImageUploadDir, image.getImageName());
-            Files.deleteIfExists(path);
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to delete image file", e);
-        }
+        deleteImageFile(image.getImageName());
 
         news.getImages().removeIf(img -> img.getId().equals(image.getId()));
 

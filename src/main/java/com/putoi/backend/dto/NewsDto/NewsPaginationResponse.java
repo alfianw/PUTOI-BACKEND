@@ -28,6 +28,8 @@ public class NewsPaginationResponse {
 
     private String author;
 
+    private String thumbnail;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updateAt;
