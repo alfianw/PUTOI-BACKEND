@@ -32,3 +32,7 @@ app.reset-password.url=http://localhost:5173/#reset-password
 # CORS
 app.cors.allowed-origins=http://localhost:5173
 
+
+# Statistik pengunjung (opsional): garam hash IP & layanan GeoIP
+# app.visitor.salt=
+# app.visitor.geoip-url=http://ip-api.com/json/%s?fields=status,countryCode
