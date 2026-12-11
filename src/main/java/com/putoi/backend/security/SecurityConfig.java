@@ -58,6 +58,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/product/detail").permitAll()
                 .requestMatchers("/api/training/pagination").permitAll()
                 .requestMatchers("/api/training/detail").permitAll()
+                .requestMatchers("/api/visitors/track", "/api/visitors/top").permitAll()
                 .requestMatchers(newsImagePublicPath + "**").permitAll()
                 .anyRequest().authenticated()
                 )
